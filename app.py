@@ -7,4 +7,5 @@ os.execvp("npx", [
     "--port", "7860",
     "--ssePath", "/sse",
     "--messagePath", "/message",
+    "--healthEndpoint", "/",
 ])
