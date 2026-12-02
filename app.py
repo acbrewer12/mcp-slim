@@ -13,18 +13,12 @@ subprocess.Popen([
 ])
 time.sleep(2)
 
-@spaces.GPU
-def status(text: str = "ping"):
-    return f"mcp-slim active: {text}"
-
-demo = gr.Interface(fn=status, inputs="text", outputs="text", title="mcp-slim")
-
 class McpForwardMiddleware:
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["path"] == "/mcp":
+        if scope["type"] == "http" and scope["path"].startswith("/mcp"):
             method = scope["method"]
             query = scope.get("query_string", b"").decode()
             url = "http://127.0.0" + (f"?{query}" if query else "")
@@ -59,7 +53,16 @@ class McpForwardMiddleware:
             return
         await self.app(scope, receive, send)
 
-demo.app.add_middleware(McpForwardMiddleware)
+_orig_create_app = gr.routes.App.create_app
+def _patched_create_app(*args, **kwargs):
+    fastapi_app = _orig_create_app(*args, **kwargs)
+    fastapi_app.add_middleware(McpForwardMiddleware)
+    return fastapi_app
+gr.routes.App.create_app = _patched_create_app
 
-if __name__ == "__main__":
-    demo.launch()
+@spaces.GPU
+def status(text: str = "ping"):
+    return f"mcp-slim active: {text}"
+
+demo = gr.Interface(fn=status, inputs="text", outputs="text", title="mcp-slim")
+demo.launch()
