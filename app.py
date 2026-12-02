@@ -1,9 +1,8 @@
-import subprocess, sys, time
+import subprocess, sys, time, urllib.request
 import gradio as gr
 import spaces
-from fastapi import FastAPI, Request
+from fastapi import Request
 from fastapi.responses import StreamingResponse, Response
-import urllib.request
 
 subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "."], check=True)
 subprocess.Popen([
@@ -16,13 +15,12 @@ subprocess.Popen([
 time.sleep(2)
 
 @spaces.GPU
-def status():
-    return "mcp-slim is running"
+def status(text: str = "ping"):
+    return f"mcp-slim active: {text}"
 
-demo = gr.Interface(fn=status, inputs=[], outputs="text", title="mcp-slim")
-api = FastAPI()
+demo = gr.Interface(fn=status, inputs="text", outputs="text", title="mcp-slim")
 
-@api.get("/sse")
+@demo.app.get("/sse")
 async def sse_proxy():
     def stream():
         with urllib.request.urlopen("http://127.0.0") as resp:
@@ -30,7 +28,7 @@ async def sse_proxy():
                 yield chunk
     return StreamingResponse(stream(), media_type="text/event-stream")
 
-@api.post("/message")
+@demo.app.post("/message")
 async def msg_proxy(request: Request):
     body = await request.body()
     url = f"http://127.0.0?{request.url.query}"
@@ -38,4 +36,5 @@ async def msg_proxy(request: Request):
     with urllib.request.urlopen(req) as resp:
         return Response(content=resp.read(), status_code=resp.status)
 
-app = gr.mount_gradio_app(api, demo, path="/")
+if __name__ == "__main__":
+    demo.launch()
