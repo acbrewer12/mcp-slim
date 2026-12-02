@@ -1,68 +1,44 @@
-import subprocess, sys, time, urllib.request
+import subprocess, sys
 import gradio as gr
 import spaces
-from starlette.responses import StreamingResponse, Response
 
 subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "."], check=True)
-subprocess.Popen([
-    "npx", "-y", "supergateway",
-    "--stdio", "mcp-slim",
-    "--outputTransport", "streamableHttp",
-    "--port", "8000",
-    "--streamableHttpPath", "/mcp",
-])
-time.sleep(2)
 
-class McpForwardMiddleware:
-    def __init__(self, app):
-        self.app = app
+from mcp_slim.builtin_tools import (
+    slim_fetch as _fetch,
+    slim_extract as _extract,
+    slim_more as _more,
+    slim_stats as _stats,
+    PageStore,
+)
+from mcp_slim.compressor import DEFAULT_CONFIG
 
-    async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["path"].startswith("/mcp"):
-            method = scope["method"]
-            query = scope.get("query_string", b"").decode()
-            url = "http://127.0.0" + (f"?{query}" if query else "")
-            headers = {
-                k.decode(): v.decode()
-                for k, v in scope.get("headers", [])
-                if k.decode().lower() in {"content-type", "accept", "mcp-session-id"}
-            }
-            body = b""
-            while True:
-                msg = await receive()
-                body += msg.get("body", b"")
-                if not msg.get("more_body", False):
-                    break
-            req = urllib.request.Request(url, data=body or None, headers=headers, method=method)
-            try:
-                resp = urllib.request.urlopen(req, timeout=60)
-                resp_headers = {
-                    k: v for k, v in resp.headers.items()
-                    if k.lower() in {"content-type", "mcp-session-id"}
-                }
-                if "text/event-stream" in resp.headers.get("Content-Type", ""):
-                    def stream():
-                        while chunk := resp.read(1024):
-                            yield chunk
-                    res = StreamingResponse(stream(), headers=resp_headers, media_type="text/event-stream")
-                else:
-                    res = Response(content=resp.read(), status_code=resp.status, headers=resp_headers)
-            except urllib.error.HTTPError as e:
-                res = Response(content=e.read(), status_code=e.code)
-            await res(scope, receive, send)
-            return
-        await self.app(scope, receive, send)
-
-_orig_create_app = gr.routes.App.create_app
-def _patched_create_app(*args, **kwargs):
-    fastapi_app = _orig_create_app(*args, **kwargs)
-    fastapi_app.add_middleware(McpForwardMiddleware)
-    return fastapi_app
-gr.routes.App.create_app = _patched_create_app
+_STORE = PageStore()
+_STATS = {"calls": 0, "tokens_saved": 0, "pages_spilled": 0}
 
 @spaces.GPU
-def status(text: str = "ping"):
-    return f"mcp-slim active: {text}"
+def slim_fetch(url: str) -> str:
+    """Fetch any HTTP/HTTPS URL and return a token-compressed, secret-redacted version."""
+    _STATS["calls"] += 1
+    return _fetch(url, DEFAULT_CONFIG, _STORE)
 
-demo = gr.Interface(fn=status, inputs="text", outputs="text", title="mcp-slim")
-demo.launch()
+def slim_extract(url: str, query: str) -> str:
+    """Fetch a URL and return only the compressed sections matching your query keywords."""
+    _STATS["calls"] += 1
+    return _extract(url, query, DEFAULT_CONFIG, _STORE)
+
+def slim_more(page_id: str, page: int = 2) -> str:
+    """Retrieve the next page of a large spilled mcp-slim response."""
+    return _more(page_id, page, _STORE)
+
+def slim_stats() -> str:
+    """Show current mcp-slim session compression statistics."""
+    return _stats(_STATS)
+
+with gr.Blocks(title="mcp-slim") as demo:
+    gr.Markdown("# mcp-slim Remote MCP Server")
+    gr.Interface(fn=slim_fetch, inputs="text", outputs="text")
+    gr.Interface(fn=slim_extract, inputs=["text", "text"], outputs="text")
+    gr.Interface(fn=slim_more, inputs=["text", "number"], outputs="text")
+
+demo.launch(mcp_server=True)
