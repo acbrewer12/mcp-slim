@@ -1,3 +1,15 @@
+---
+title: Mcp Slim
+emoji: 🌍
+colorFrom: gray
+colorTo: yellow
+sdk: gradio
+sdk_version: 6.33.0
+python_version: '3.12'
+app_file: app.py
+pinned: false
+license: mit
+---
 # mcp-slim
 
 **Put `mcp-slim` in front of any stdio MCP server and Claude gets the same tool results with 50–80% fewer tokens.**
